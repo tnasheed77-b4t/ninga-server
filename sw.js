@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ninga-cache-v19';
+const CACHE_NAME = 'ninga-cache-v20';
 const urlsToCache = [
   './',
   './index.html',

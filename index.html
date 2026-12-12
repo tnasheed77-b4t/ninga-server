@@ -101,7 +101,7 @@
       object-fit: contain;
     }
 
-    /* Feature Switcher Dropdown */
+    /* Feature Switcher Dropdown (Smooth Flow) */
     .feature-menu {
       position: absolute;
       top: 50px;
@@ -111,14 +111,27 @@
       border: 1px solid #262626;
       border-radius: 16px;
       padding: 6px;
-      display: none;
+      display: flex;
       flex-direction: column;
       gap: 4px;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.85);
+
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform-origin: top right;
+      transform: translateY(-10px) scale(0.94);
+      transition:
+        opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+        transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+        visibility 0.28s;
     }
 
     .feature-menu.show {
-      display: flex;
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
     }
 
     .menu-item {
@@ -191,6 +204,17 @@
       border-radius: 4px;
     }
 
+    @keyframes fadeSlideIn {
+      from {
+        opacity: 0;
+        transform: translateY(6px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
     .msg-row {
       display: flex;
       flex-direction: column;
@@ -215,6 +239,7 @@
       line-height: 1.5;
       word-break: break-word;
       white-space: pre-wrap;
+      animation: fadeSlideIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
 
     .user-image-preview {
@@ -224,15 +249,17 @@
       margin-bottom: 8px;
       border: 1px solid #2A2A2A;
       object-fit: cover;
+      animation: fadeSlideIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
 
-    /* AI Message (Full-width Gemini-style formatting) */
+    /* AI Message (Full-width Gemini-style formatting with smooth fade-in) */
     .ai-content {
       width: 100%;
       font-size: 16px;
       line-height: 1.65;
       color: #EAEAEA;
       word-wrap: break-word;
+      animation: fadeSlideIn 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
 
     .ai-content p {
@@ -575,7 +602,7 @@
         <!-- Minimal Input Bar -->
         <div class="composer-box">
           <button class="icon-btn plus-btn" id="plusBtn" type="button" aria-label="Add photos, videos, or files">+</button>
-          <textarea id="chatInput" rows="1" placeholder="Ask Ninga..."></textarea>
+          <textarea id="chatInput" rows="1" placeholder="Ask Ninga..." enterkeyhint="send"></textarea>
           <button class="icon-btn send-btn" id="sendBtn" type="button" aria-label="Send prompt">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="19" x2="12" y2="5"></line>
