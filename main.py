@@ -1,9 +1,11 @@
 import io
 import os
+import json
 import shutil
 import subprocess
 import tempfile
 import asyncio
+from typing import Optional
 import librosa
 import numpy as np
 import yt_dlp  # type: ignore
@@ -29,6 +31,7 @@ PITCHES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 
 client = genai.Client()
 
+
 def cleanup_temp_files(*paths):
     """Deletes temporary files or folders from the server after the download is sent."""
     for path in paths:
@@ -40,6 +43,7 @@ def cleanup_temp_files(*paths):
                     os.remove(path)
             except OSError:
                 pass
+
 
 def detect_bpm_and_key(audio_source):
     """Runs your 15-second BPM & Key detection on a file path or byte stream."""
@@ -74,27 +78,72 @@ def detect_bpm_and_key(audio_source):
 
     return bpm_str, detected_key
 
+
 @app.get("/")
 def health_check():
     return {"status": "ok"}
 
-# --- 1. GEMINI SEARCH ENDPOINT ---
+
+# --- 1. NINGA AI CHAT ENDPOINT (Vision + Memory + Live Google Search) ---
 @app.post("/ask")
-async def ask_endpoint(query: str = Form(...)):
+async def ask_endpoint(
+    query: str = Form(""),
+    history: str = Form("[]"),
+    file: Optional[UploadFile] = File(None)
+):
     try:
+        contents = []
+
+        # Rebuild previous conversation turns (last 20 messages)
+        try:
+            past_messages = json.loads(history)
+            for msg in past_messages[-20:]:
+                role = "model" if msg.get("role") == "model" else "user"
+                text = (msg.get("text") or "").strip()
+                if text:
+                    contents.append(
+                        types.Content(
+                            role=role,
+                            parts=[types.Part.from_text(text=text)]
+                        )
+                    )
+        except Exception as parse_err:
+            print(f"History parse warning: {parse_err}")
+
+        # Build current user turn (optional image/media + text)
+        current_parts = []
+        if file and file.filename:
+            file_bytes = await file.read()
+            mime_type = file.content_type or "image/jpeg"
+            current_parts.append(
+                types.Part.from_bytes(data=file_bytes, mime_type=mime_type)
+            )
+
+        prompt_text = query.strip() if query.strip() else "Describe this image and help me with it."
+        current_parts.append(types.Part.from_text(text=prompt_text))
+
+        contents.append(types.Content(role="user", parts=current_parts))
+
         response = client.models.generate_content(
             model="gemini-3.6-flash",
-            contents=query,
+            contents=contents,
             config=types.GenerateContentConfig(
+                system_instruction=(
+                    "You are Ninga, a helpful, sharp, and concise AI assistant. "
+                    "Format responses cleanly with Markdown (bolding, bullet points, and clear spacing)."
+                ),
                 tools=[types.Tool(google_search=types.GoogleSearch())]
             )
         )
+
         if not response.text:
-            return {"answer": "Search returned an empty response. Try a different query."}
+            return {"answer": "No response received. Try a different prompt."}
         return {"answer": response.text}
+
     except Exception as e:
-        print(f"Google Search Error: {e}")
-        return {"answer": f"Search Error: {str(e)}"}
+        print(f"Ninga AI Error: {e}")
+        return {"answer": f"⚠️ Error: {str(e)}"}
+
 
 # --- 2. YT-DLP + FFMPEG LINK DOWNLOADER & AUTO BPM/KEY ENDPOINT ---
 @app.post("/download_url")
@@ -210,6 +259,7 @@ async def download_url_endpoint(
         cleanup_temp_files(temp_dir)
         return JSONResponse(status_code=400, content={"error": str(e)})
 
+
 # --- 3. BPM & KEY ANALYZER ENDPOINT ---
 @app.post("/analyze")
 async def analyze_endpoint(file: UploadFile = File(...)):
@@ -222,4 +272,57 @@ async def analyze_endpoint(file: UploadFile = File(...)):
         print("Error processing audio:", e)
         return {"bpm": "Error processing file", "key": ""}
 
-# --- 4. LOCAL FILE CONVERTER ENDPOINT ---
+
+# --- 4. LOCAL FILE CONVERTER ENDPOINT (MP3, WAV, FLAC, M4A, OGG) ---
+@app.post("/convert")
+async def convert_endpoint(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    target_format: str = Form("mp3")
+):
+    temp_in = None
+    temp_out = None
+    try:
+        supported_formats = {
+            "mp3": "audio/mpeg",
+            "wav": "audio/wav",
+            "flac": "audio/flac",
+            "m4a": "audio/mp4",
+            "ogg": "audio/ogg",
+        }
+        fmt = target_format.lower().strip()
+        if fmt not in supported_formats:
+            fmt = "mp3"
+
+        contents = await file.read()
+        in_suffix = os.path.splitext(file.filename)[1] or ".tmp"
+
+        fd_in, temp_in = tempfile.mkstemp(suffix=in_suffix)
+        fd_out, temp_out = tempfile.mkstemp(suffix=f".{fmt}")
+
+        os.close(fd_in)
+        os.close(fd_out)
+
+        with open(temp_in, "wb") as f:
+            f.write(contents)
+
+        command = ["ffmpeg", "-y", "-i", temp_in, "-vn"]
+        if fmt == "mp3":
+            command.extend(["-b:a", "320k"])
+        elif fmt == "m4a":
+            command.extend(["-c:a", "aac", "-b:a", "256k"])
+        command.append(temp_out)
+
+        await asyncio.to_thread(
+            subprocess.run, command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+
+        background_tasks.add_task(cleanup_temp_files, temp_in, temp_out)
+
+        out_filename = f"{os.path.splitext(file.filename)[0]}_HQ.{fmt}"
+        return FileResponse(temp_out, media_type=supported_formats[fmt], filename=out_filename)
+
+    except Exception as e:
+        print("Conversion error:", e)
+        cleanup_temp_files(temp_in, temp_out)
+        return JSONResponse(status_code=500, content={"error": "Failed to convert file"})
